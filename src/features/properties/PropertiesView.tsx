@@ -10,6 +10,7 @@ import { unitCompare } from '../../lib/sortUnits'
 import { isLotProperty, lotName, lotNumberOf, LOT_SPEC_FIELDS } from '../../lib/lots'
 import { effectiveRentKyoeki } from '../../lib/calc'
 import { resyncUnit, saveRentHistoryPlan } from '../../lib/resync'
+import { syncVariation } from '../../lib/rentBase'
 import { applyRentHistoryPlan, planRentHistoryEdit, type RentField, type RentValues } from '../../lib/rentHistoryPlan'
 import { statusBadgeClass } from '../../lib/status'
 import { yen, today } from '../../lib/format'
@@ -918,6 +919,15 @@ function UnitModal({
         const curParking = cur.parking ?? newParking
         if (cur.rent !== newRent || cur.kyoeki !== newKyoeki || curParking !== newParking) {
           await unitsRepo.update(unitId, { rent: cur.rent, kyoeki: cur.kyoeki, parking: curParking })
+        }
+      }
+      // 賃料・共益費を変えたら、変動値も元家賃との差額にそろえる（元家賃比較のある物件だけ）
+      if (isEdit && unitId) {
+        const oldRent = Number(value?.rent) || 0
+        const oldKyoeki = Number(value?.kyoeki) || 0
+        const saved = await unitsRepo.getById(unitId)
+        if (saved && ((Number(saved.rent) || 0) !== oldRent || (Number(saved.kyoeki) || 0) !== oldKyoeki)) {
+          await syncVariation(unitId)
         }
       }
       // 部屋の情報・賃料履歴を直したら、入金状況の月次記録をマスタから作り直す。

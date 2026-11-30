@@ -1,49 +1,20 @@
 // 元家賃比較（家賃変動）。A4縦1枚に、左＝元家賃・右＝現在の家賃と変動値を並べる。
 // 手本はデスクトップの「堂島家賃変動19.05~.pdf」（過去／現在の2ブロック並記）。
 //
-// 元家賃の持ち方は物件で2通りある。
-//  ・プランドール堂島：rent_history の基準日（2019-05-01 付で57室ぶん登録済み）の値。
-//    基準日より前の履歴が無い部屋は units の現在値にフォールバックする
-//    （effectiveRentKyoeki の仕様）ので変動値は 0 になる。
-//  ・それ以外：settings の rent_base_<物件ID> に入れた値（RentBase）。
-//    rent_history は請求額の計算にも使うので、比べるためだけの元家賃を
-//    そこへ入れると過去の月の請求額まで変わってしまう。だから分けて持つ。
+// 元家賃の持ち方と変動値の計算は lib/rentBase.ts（レントロールの変動値と共通）。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Printer } from 'lucide-react'
 import { unitsRepo, rentHistoryRepo, settingsRepo } from '../../lib/repositories'
 import { useAppStore } from '../../state/useAppStore'
-import { effectiveRentKyoeki } from '../../lib/calc'
+import {
+  BASE_MONTH, BASE_YEAR, HISTORY_BASE_PROPERTY, baseOf, diffFromBase, rentBaseKey, type RentBase,
+} from '../../lib/rentBase'
 import { floorMark, isGroupBreak, unitCompare } from '../../lib/sortUnits'
 import { maxRoomDigits, padRoom } from '../../lib/format'
 import '../../reports/print.css'
 import '../../reports/rentComparison.css'
 import type { Property, RentHistory, Unit } from '../../types'
 
-/** 元家賃を賃料履歴から引く物件 */
-const HISTORY_BASE_PROPERTY = 'プランドール堂島'
-/** 元家賃比較を出す物件（物件名は完全一致） */
-const COMPARE_PROPERTIES = [
-  HISTORY_BASE_PROPERTY,
-  'プランドール守口',
-  'ルネスプランドール守口',
-  'シャーメゾン新大阪',
-  'プランドール道頓堀',
-]
-export const hasRentComparison = (propertyName: string) => COMPARE_PROPERTIES.includes(propertyName)
-
-/** settings に入れた元家賃。rooms のキーは units.id */
-export interface RentBase {
-  /** 見出しに出す基準（例：2026年11月30日時点） */
-  label: string
-  /** 表の下の注記に足す説明（値上げ済みの部屋の扱いなど） */
-  note?: string
-  rooms: Record<string, { rent: number; kyoeki: number }>
-}
-export const rentBaseKey = (propertyId: string) => `rent_base_${propertyId}`
-
-/** 堂島の元家賃の基準日。この日時点で有効だった賃料を「元家賃」とする */
-export const BASE_YEAR = 2019
-export const BASE_MONTH = 5
 const BASE_LABEL = `${BASE_YEAR}年${BASE_MONTH}月時点`
 
 const n = (v: unknown) => Number(v ?? 0) || 0
@@ -105,22 +76,18 @@ export function buildCompareRows(
   const sorted = [...units].sort(unitCompare)
   let band: 0 | 1 = 0
   return sorted.map((u, i) => {
-    const base = rentBase
-      ? rentBase.rooms[u.id]
-      : effectiveRentKyoeki(u, byUnit.get(u.id), BASE_YEAR, BASE_MONTH)
-    const baseRent = n(base?.rent)
-    const baseKyoeki = n(base?.kyoeki)
+    const base = baseOf(u, byUnit.get(u.id), rentBase)
     const nowRent = n(u.rent)
     const nowKyoeki = n(u.kyoeki)
     const floorBreak = i > 0 && isGroupBreak(sorted[i - 1], u)
     if (floorBreak) band = band === 0 ? 1 : 0
     return {
       unit: u,
-      baseRent,
-      baseKyoeki,
+      baseRent: base.rent,
+      baseKyoeki: base.kyoeki,
       nowRent,
       nowKyoeki,
-      diff: baseRent + baseKyoeki > 0 ? nowRent + nowKyoeki - (baseRent + baseKyoeki) : 0,
+      diff: diffFromBase(u, base),
       floorBreak,
       floorBand: band,
     }

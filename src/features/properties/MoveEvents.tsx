@@ -19,6 +19,7 @@ import {
 } from '../../lib/repositories'
 import { effectiveRentKyoeki } from '../../lib/calc'
 import { resyncUnit, saveRentHistoryPlan } from '../../lib/resync'
+import { syncVariation } from '../../lib/rentBase'
 import { planRentHistoryEdit, valueAt, type RentValues } from '../../lib/rentHistoryPlan'
 import { unitCompare } from '../../lib/sortUnits'
 import { yen, formatDate } from '../../lib/format'
@@ -1163,6 +1164,13 @@ export async function applyMoveIn(e: MoveEvent, u: Unit): Promise<void> {
     )
   }
   await moveEventsRepo.save({ id: e.id, unit_id: e.unit_id, kind: e.kind, applied_at: new Date().toISOString() })
+  // 入居で賃料・共益費が変わったら、変動値も元家賃との差額にそろえる（元家賃比較のある物件だけ）
+  if (
+    ('rent' in patch && (Number(patch.rent) || 0) !== oldValues.rent) ||
+    ('kyoeki' in patch && (Number(patch.kyoeki) || 0) !== oldValues.kyoeki)
+  ) {
+    await syncVariation(u.id)
+  }
   // 入居の反映で状況・契約者・賃料が変わるので、入金状況の記録も作り直す
   // （画面を開いたときの自動反映 applyDueMoveIns からも通る）
   await resyncUnit({ id: u.id, property_id: u.property_id })
