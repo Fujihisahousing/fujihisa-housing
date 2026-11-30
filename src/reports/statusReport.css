@@ -177,7 +177,9 @@
   font-weight: 700;
 }
 .sr-table tbody td {
-  padding: 0.12mm 0.8mm;
+  /* 中央の段は富士マンションが一番下に来る。A3横の下端まで余白が空かないように
+     行の上下を取ってある。触るときは1枚に収まるか必ず実測すること。 */
+  padding: 0.24mm 0.8mm;
   border-bottom: 1px solid #f1f5f9;
   color: #334155;
   white-space: nowrap;
