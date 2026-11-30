@@ -1,12 +1,16 @@
 // 元家賃比較（家賃変動）。A4縦1枚に、左＝元家賃・右＝現在の家賃と変動値を並べる。
 // 手本はデスクトップの「堂島家賃変動19.05~.pdf」（過去／現在の2ブロック並記）。
 //
-// 元家賃は rent_history の基準日時点の値。プランドール堂島は 2019-05-01 付で
-// 57室ぶんを登録済み。基準日より前の履歴が無い部屋は units の現在値に
-// フォールバックする（effectiveRentKyoeki の仕様）ので変動値は 0 になる。
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// 元家賃の持ち方は物件で2通りある。
+//  ・プランドール堂島：rent_history の基準日（2019-05-01 付で57室ぶん登録済み）の値。
+//    基準日より前の履歴が無い部屋は units の現在値にフォールバックする
+//    （effectiveRentKyoeki の仕様）ので変動値は 0 になる。
+//  ・それ以外：settings の rent_base_<物件ID> に入れた値（RentBase）。
+//    rent_history は請求額の計算にも使うので、比べるためだけの元家賃を
+//    そこへ入れると過去の月の請求額まで変わってしまう。だから分けて持つ。
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Printer } from 'lucide-react'
-import { unitsRepo, rentHistoryRepo } from '../../lib/repositories'
+import { unitsRepo, rentHistoryRepo, settingsRepo } from '../../lib/repositories'
 import { useAppStore } from '../../state/useAppStore'
 import { effectiveRentKyoeki } from '../../lib/calc'
 import { floorMark, isGroupBreak, unitCompare } from '../../lib/sortUnits'
@@ -15,7 +19,29 @@ import '../../reports/print.css'
 import '../../reports/rentComparison.css'
 import type { Property, RentHistory, Unit } from '../../types'
 
-/** 元家賃の基準日。この日時点で有効だった賃料を「元家賃」とする */
+/** 元家賃を賃料履歴から引く物件 */
+const HISTORY_BASE_PROPERTY = 'プランドール堂島'
+/** 元家賃比較を出す物件（物件名は完全一致） */
+const COMPARE_PROPERTIES = [
+  HISTORY_BASE_PROPERTY,
+  'プランドール守口',
+  'ルネスプランドール守口',
+  'シャーメゾン新大阪',
+  'プランドール道頓堀',
+]
+export const hasRentComparison = (propertyName: string) => COMPARE_PROPERTIES.includes(propertyName)
+
+/** settings に入れた元家賃。rooms のキーは units.id */
+export interface RentBase {
+  /** 見出しに出す基準（例：2026年11月30日時点） */
+  label: string
+  /** 表の下の注記に足す説明（値上げ済みの部屋の扱いなど） */
+  note?: string
+  rooms: Record<string, { rent: number; kyoeki: number }>
+}
+export const rentBaseKey = (propertyId: string) => `rent_base_${propertyId}`
+
+/** 堂島の元家賃の基準日。この日時点で有効だった賃料を「元家賃」とする */
 export const BASE_YEAR = 2019
 export const BASE_MONTH = 5
 const BASE_LABEL = `${BASE_YEAR}年${BASE_MONTH}月時点`
@@ -31,6 +57,7 @@ export interface CompareRow {
   baseKyoeki: number
   nowRent: number
   nowKyoeki: number
+  /** 現在合計 − 元家賃合計。元家賃が無い（0円）部屋は比べようがないので 0 */
   diff: number
   /** この行から階が変わる（＝行の上に区切り線を引く）。先頭行は false */
   floorBreak: boolean
@@ -62,8 +89,13 @@ function averagePrices(rows: CompareRow[], pick: (r: CompareRow) => number) {
   return unitPrices(sum, area)
 }
 
-/** 部屋と賃料履歴から比較表の行を組み立てる。CSS を読まないので単体で検証できる */
-export function buildCompareRows(units: Unit[], history: RentHistory[]): CompareRow[] {
+/** 部屋と元家賃から比較表の行を組み立てる。CSS を読まないので単体で検証できる。
+ *  base を渡したらその値を元家賃にし、null なら賃料履歴から引く（堂島）。 */
+export function buildCompareRows(
+  units: Unit[],
+  history: RentHistory[],
+  rentBase: RentBase | null = null,
+): CompareRow[] {
   const byUnit = new Map<string, RentHistory[]>()
   for (const h of history) {
     if (!h.unit_id) continue
@@ -73,18 +105,22 @@ export function buildCompareRows(units: Unit[], history: RentHistory[]): Compare
   const sorted = [...units].sort(unitCompare)
   let band: 0 | 1 = 0
   return sorted.map((u, i) => {
-    const base = effectiveRentKyoeki(u, byUnit.get(u.id), BASE_YEAR, BASE_MONTH)
+    const base = rentBase
+      ? rentBase.rooms[u.id]
+      : effectiveRentKyoeki(u, byUnit.get(u.id), BASE_YEAR, BASE_MONTH)
+    const baseRent = n(base?.rent)
+    const baseKyoeki = n(base?.kyoeki)
     const nowRent = n(u.rent)
     const nowKyoeki = n(u.kyoeki)
     const floorBreak = i > 0 && isGroupBreak(sorted[i - 1], u)
     if (floorBreak) band = band === 0 ? 1 : 0
     return {
       unit: u,
-      baseRent: n(base.rent),
-      baseKyoeki: n(base.kyoeki),
+      baseRent,
+      baseKyoeki,
       nowRent,
       nowKyoeki,
-      diff: nowRent + nowKyoeki - (n(base.rent) + n(base.kyoeki)),
+      diff: baseRent + baseKyoeki > 0 ? nowRent + nowKyoeki - (baseRent + baseKyoeki) : 0,
       floorBreak,
       floorBand: band,
     }
@@ -95,32 +131,42 @@ export function RentComparison({ properties }: { properties: Property[] }) {
   const activeProperty = useAppStore((s) => s.activeProperty)
   const [units, setUnits] = useState<Unit[]>([])
   const [history, setHistory] = useState<RentHistory[]>([])
+  const [rentBase, setRentBase] = useState<RentBase | null>(null)
   const [loading, setLoading] = useState(true)
+  // 物件を続けて切り替えたとき、先に頼んだ読み込みが後から返って上書きするのを防ぐ
+  const loadSeq = useRef(0)
 
   const property = properties.find((p) => p.id === activeProperty) ?? null
+  const usesHistory = property?.name === HISTORY_BASE_PROPERTY
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     if (!activeProperty) {
       setUnits([])
       setHistory([])
+      setRentBase(null)
       setLoading(false)
       return
     }
     setLoading(true)
     try {
       const us = await unitsRepo.listByProperty(activeProperty)
+      const hist = usesHistory ? await rentHistoryRepo.listByUnitIds(us.map((u) => u.id)) : []
+      const base = usesHistory ? null : await settingsRepo.get<RentBase>(rentBaseKey(activeProperty))
+      if (seq !== loadSeq.current) return
       setUnits(us)
-      setHistory(await rentHistoryRepo.listByUnitIds(us.map((u) => u.id)))
+      setHistory(hist)
+      setRentBase(base)
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
-  }, [activeProperty])
+  }, [activeProperty, usesHistory])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const rows = useMemo(() => buildCompareRows(units, history), [units, history])
+  const rows = useMemo(() => buildCompareRows(units, history, rentBase), [units, history, rentBase])
 
   if (loading) {
     return (
@@ -147,9 +193,19 @@ export function RentComparison({ properties }: { properties: Property[] }) {
 
       {rows.length === 0 ? (
         <div className="text-center text-slate-400 text-sm py-12">部屋が登録されていません。</div>
+      ) : !usesHistory && !rentBase ? (
+        <div className="text-center text-slate-400 text-sm py-12">
+          この物件の元家賃はまだ登録されていません。
+        </div>
       ) : (
         <div id="print-root">
-          <RentComparisonSheet rows={rows} propertyName={property?.name ?? ''} today={new Date()} />
+          <RentComparisonSheet
+            rows={rows}
+            propertyName={property?.name ?? ''}
+            today={new Date()}
+            baseLabel={rentBase?.label ?? BASE_LABEL}
+            baseNote={rentBase ? (rentBase.note ?? '') : `${BASE_LABEL}の賃料履歴。`}
+          />
         </div>
       )}
     </div>
@@ -161,14 +217,22 @@ export function RentComparisonSheet({
   rows,
   propertyName,
   today,
+  baseLabel,
+  baseNote,
 }: {
   rows: CompareRow[]
   propertyName: string
   today: Date
+  /** 元家賃の見出しに出す基準 */
+  baseLabel: string
+  /** 注記の「元家賃＝」に続ける説明 */
+  baseNote: string
 }) {
   const baseTotal = rows.reduce((s, r) => s + r.baseRent + r.baseKyoeki, 0)
   const nowTotal = rows.reduce((s, r) => s + r.nowRent + r.nowKyoeki, 0)
-  const diffTotal = nowTotal - baseTotal
+  // 元家賃の無い部屋は変動値に入れない（あとから貸し始めた部屋の家賃が丸ごと値上がりに見えるため）
+  const diffTotal = rows.reduce((s, r) => s + r.diff, 0)
+  const noBase = rows.some((r) => r.baseRent + r.baseKyoeki === 0 && r.nowRent + r.nowKyoeki > 0)
   const changed = rows.filter((r) => r.diff !== 0).length
   const roomWidth = maxRoomDigits(rows.map((r) => r.unit.room))
   const baseAvg = averagePrices(rows, (r) => r.baseRent + r.baseKyoeki)
@@ -216,7 +280,7 @@ export function RentComparisonSheet({
         <thead>
           <tr className="rc-group">
             <th className="rc-past" colSpan={6}>
-              元家賃<small>{BASE_LABEL}</small>
+              元家賃<small>{baseLabel}</small>
             </th>
             <th className="rc-now rc-split" colSpan={7}>
               現在<small>
@@ -298,8 +362,9 @@ export function RentComparisonSheet({
       </table>
 
       <p className="rc-note">
-        元家賃＝{BASE_LABEL}の賃料履歴。現在＝部屋情報の賃料・共益費。変動値は合計（賃料＋共益費）の差額。年収計は月収計の12か月分。
+        元家賃＝{baseNote || `${baseLabel}の賃料・共益費。`}現在＝部屋情報の賃料・共益費。変動値は合計（賃料＋共益費）の差額。年収計は月収計の12か月分。
         坪単価・㎡単価は合計（賃料＋共益費）÷部屋の面積（1㎡＝0.3025坪、円未満四捨五入）。月収計の単価は全室の合計÷全室の面積。
+        {noBase && '元家賃の無い部屋は変動値に含めない。'}
       </p>
     </div>
   )

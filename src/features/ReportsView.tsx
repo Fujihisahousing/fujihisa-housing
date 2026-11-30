@@ -7,7 +7,7 @@ import { ManagementTable } from './summary/ManagementTable'
 import { PaymentStatus } from './payments/PaymentStatus'
 import { Prospectus } from './prospectus/Prospectus'
 import { PrintCurrentStatus } from './reports/PrintCurrentStatus'
-import { RentComparison } from './reports/RentComparison'
+import { RentComparison, hasRentComparison } from './reports/RentComparison'
 import { useAppStore, type ViewKey } from '../state/useAppStore'
 import type { Property } from '../types'
 import { useEffect } from 'react'
@@ -29,9 +29,6 @@ const TABS_ROW2: Tab[] = [
   { key: 'mgmt', label: '収支管理表' },
   { key: 'statusreport', label: '現況報告書' },
 ]
-/** 元家賃比較は元家賃（賃料履歴）を入れてあるプランドール堂島でだけ出す */
-const RENT_COMPARE_PROPERTY = 'プランドール堂島'
-
 const TAB_BASE = 'whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors '
 const TONE = {
   row1: {
@@ -57,9 +54,9 @@ export function ReportsView({ properties }: { properties: Property[] }) {
     ? (properties.find((p) => p.id === activeProperty)?.name ?? '物件')
     : '全体'
 
-  // 元家賃比較は堂島専用。他の物件・全体に切り替えたらタブごと消えるので、
+  // 元家賃比較は対象の物件でだけ出す。対象外の物件・全体に切り替えたらタブごと消えるので、
   // 開いたまま取り残されないようレントロールへ戻す。
-  const canCompare = propertyName === RENT_COMPARE_PROPERTY
+  const canCompare = hasRentComparison(propertyName)
   useEffect(() => {
     if (!canCompare && activeView === 'rentcompare') setActiveView('rentroll')
   }, [canCompare, activeView, setActiveView])
