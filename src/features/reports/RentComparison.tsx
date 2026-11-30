@@ -205,6 +205,7 @@ export function RentComparison({ properties }: { properties: Property[] }) {
             today={new Date()}
             baseLabel={rentBase?.label ?? BASE_LABEL}
             baseNote={rentBase ? (rentBase.note ?? '') : `${BASE_LABEL}の賃料履歴。`}
+            showFloorMark={usesHistory}
           />
         </div>
       )}
@@ -219,6 +220,7 @@ export function RentComparisonSheet({
   today,
   baseLabel,
   baseNote,
+  showFloorMark,
 }: {
   rows: CompareRow[]
   propertyName: string
@@ -227,6 +229,8 @@ export function RentComparisonSheet({
   baseLabel: string
   /** 注記の「元家賃＝」に続ける説明 */
   baseNote: string
+  /** 号室のうしろに階数記号（■□）を付けるか。堂島だけ付ける */
+  showFloorMark: boolean
 }) {
   const baseTotal = rows.reduce((s, r) => s + r.baseRent + r.baseKyoeki, 0)
   const nowTotal = rows.reduce((s, r) => s + r.nowRent + r.nowKyoeki, 0)
@@ -309,7 +313,8 @@ export function RentComparisonSheet({
             const room = padRoom(String(r.unit.room ?? ''), roomWidth)
             // 号室のうしろの階数記号（奇数階=■／偶数階=□）。現況報告書と同じ規則で、
             // 101号室だけは特例で付けない。
-            const mark = String(r.unit.room ?? '').trim() !== '101' ? floorMark(r.unit) : ''
+            const mark =
+              showFloorMark && String(r.unit.room ?? '').trim() !== '101' ? floorMark(r.unit) : ''
             const label = mark ? `${room}　${mark}` : room
             // 空室・停止など現在が課金対象でない部屋は号室を灰色にして区別する
             const idle = !(r.unit.status === '入居' || r.unit.status === '退予')
