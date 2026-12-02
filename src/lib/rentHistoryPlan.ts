@@ -92,6 +92,66 @@ export function valueAt(rows: RentHistory[], date: string, fallback: RentValues)
 const sameValue = (field: RentField, a: RentValues[RentField], b: RentValues[RentField]) =>
   field === 'parking' ? (a ?? null) === (b ?? null) : num(a) === num(b)
 
+/** 駐輪駐車を「履歴の額と同じか」比べるための形。空欄・0・￥0 は同じ、
+ *  「300」と「￥300」も同じとみなす（書き方の違いだけで履歴を書き直さないため）。
+ *  金額だけでない文字（家賃込み・バイク等）はそのまま比べる。 */
+export function parkingKey(v: string | null | undefined): string {
+  const s = String(v ?? '').trim()
+  const digits = s.replace(/[￥¥,，\s円]/g, '')
+  if (/^\d+$/.test(digits)) return Number(digits) === 0 ? '' : String(Number(digits))
+  return s
+}
+
+export interface RentFieldGap {
+  field: RentField
+  /** 開始月に効いている履歴の額 */
+  before: RentValues[RentField]
+  /** 入力欄の額 */
+  after: RentValues[RentField]
+}
+
+/**
+ * 部屋の編集で、履歴に当てる項目を決める。
+ *   ・入力欄の額を、開いたときの部屋の額から変えた項目
+ *   ・変えていなくても、開始月に効いている履歴の額と入力欄の額が違う項目（gaps）
+ *
+ * 以前は1つ目だけを見ていた。請求額は履歴から出るので、部屋の額と履歴が食い違って
+ * いる部屋（例：履歴の行を消してから同じ額を入れ直す／同じ額のまま開始月だけ前に直す）
+ * では「変わっていない」と判定され、2回目の変更が請求額に出なかった
+ * （堂島202：部屋の駐輪駐車 300／履歴 ￥600 のまま。2026-12-02）。
+ * 履歴が1行も無い部屋は、これまでどおり部屋の額とだけ比べる。
+ */
+export function changedRentFields(args: {
+  history: RentHistory[]
+  /** 開いたときの部屋の額 */
+  current: RentValues
+  /** 入力欄の額 */
+  next: RentValues
+  /** 'YYYY-MM-01'。この月分から */
+  startDate: string
+  /** 新しい部屋は3項目とも書く */
+  isNew: boolean
+}): { changed: Partial<RentValues>; gaps: RentFieldGap[] } {
+  const { current, next } = args
+  const changed: Partial<RentValues> = {}
+  const gaps: RentFieldGap[] = []
+  if (args.isNew) return { changed: { ...next }, gaps }
+
+  const { kept } = dedupeHistory(args.history)
+  const base = valueAt(kept, args.startDate, current)
+  const sameAsHistory = (f: RentField) =>
+    f === 'parking' ? parkingKey(next.parking) === parkingKey(base.parking) : num(next[f]) === num(base[f])
+  for (const f of ['rent', 'kyoeki', 'parking'] as RentField[]) {
+    if (!sameValue(f, next[f], current[f])) {
+      ;(changed as Record<string, unknown>)[f] = next[f]
+    } else if (!sameAsHistory(f)) {
+      ;(changed as Record<string, unknown>)[f] = next[f]
+      gaps.push({ field: f, before: base[f], after: next[f] })
+    }
+  }
+  return { changed, gaps }
+}
+
 export function planRentHistoryEdit(args: {
   history: RentHistory[]
   /** 履歴が1行も無いときに使う、改定前の部屋の値 */

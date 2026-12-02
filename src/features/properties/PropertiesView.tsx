@@ -11,7 +11,7 @@ import { isLotProperty, lotName, lotNumberOf, LOT_SPEC_FIELDS } from '../../lib/
 import { effectiveRentKyoeki } from '../../lib/calc'
 import { resyncUnit, saveRentHistoryPlan } from '../../lib/resync'
 import { syncVariation } from '../../lib/rentBase'
-import { applyRentHistoryPlan, planRentHistoryEdit, type RentField, type RentValues } from '../../lib/rentHistoryPlan'
+import { applyRentHistoryPlan, changedRentFields, planRentHistoryEdit, type RentField, type RentValues } from '../../lib/rentHistoryPlan'
 import { statusBadgeClass } from '../../lib/status'
 import { yen, today } from '../../lib/format'
 import { UNIT_STATUSES, USE_TYPES, PAYMENT_METHODS, type MoveEvent, type MoveOutLedgerEntry, type Property, type RentHistory, type Unit, type UnitSpec } from '../../types'
@@ -668,27 +668,38 @@ function UnitModal({
    * 変えた項目だけを「開始月〜終了月（空欄＝現在も継続）」の中の全部の行に当てる。
    * 保存前の確認（画面が持っている履歴）と保存時（DBから読み直した履歴）の両方で使う。
    */
+  function rentValuesNow(): { oldValues: RentValues; next: RentValues; start: string } {
+    return {
+      oldValues: {
+        rent: Number(value?.rent) || 0,
+        kyoeki: Number(value?.kyoeki) || 0,
+        parking: value?.parking ?? null,
+      },
+      next: {
+        rent: numOrNull(f.rent ?? '') ?? 0,
+        kyoeki: numOrNull(f.kyoeki ?? '') ?? 0,
+        parking: f.parking || null,
+      },
+      start: ymToDate(f.rent_apply_ym) ?? firstOfMonth(today())!,
+    }
+  }
+
+  /** 履歴に当てる項目。新しい部屋は3項目とも、編集は「部屋の額から変えた項目」と
+   *  「開始月に効いている履歴の額と入力欄の額が違う項目（gaps）」。
+   *  後者を見ないと、同じ項目の2回目の変更（履歴を消して入れ直す・同じ額のまま開始月を
+   *  前に直す）が請求額に出ない。 */
+  function rentChangeFor(rows: RentHistory[]) {
+    const { oldValues, next, start } = rentValuesNow()
+    return changedRentFields({ history: rows, current: oldValues, next, startDate: start, isNew: !isEdit })
+  }
+
   function rentPlanFor(rows: RentHistory[]) {
-    const oldValues: RentValues = {
-      rent: Number(value?.rent) || 0,
-      kyoeki: Number(value?.kyoeki) || 0,
-      parking: value?.parking ?? null,
-    }
-    const next: RentValues = {
-      rent: numOrNull(f.rent ?? '') ?? 0,
-      kyoeki: numOrNull(f.kyoeki ?? '') ?? 0,
-      parking: f.parking || null,
-    }
-    // 新しい部屋は3項目とも書く。編集は変えた項目だけ
-    const changed: Partial<RentValues> = {}
-    if (!isEdit || next.rent !== oldValues.rent) changed.rent = next.rent
-    if (!isEdit || next.kyoeki !== oldValues.kyoeki) changed.kyoeki = next.kyoeki
-    if (!isEdit || next.parking !== oldValues.parking) changed.parking = next.parking
+    const { oldValues, start } = rentValuesNow()
     return planRentHistoryEdit({
       history: rows,
       fallback: oldValues,
-      changed,
-      startDate: ymToDate(f.rent_apply_ym) ?? firstOfMonth(today())!,
+      changed: rentChangeFor(rows).changed,
+      startDate: start,
       endDate: ymToDate((f.rent_end_ym ?? '').trim()),
       baseDate: firstOfMonth(value?.contract_start),
     })
@@ -733,6 +744,25 @@ function UnitModal({
       if (!ok) return
     }
 
+    // 入力欄の額は部屋の額のままでも、開始月に効いている賃料履歴の額と違うことがある
+    // （履歴の行を消したあと・同じ額のまま開始月を前に直すとき）。請求額は履歴から出るので、
+    // そのときは開始月から入力欄の額で履歴を書く。金額を打ち直していないのに請求額が
+    // 変わるので、保存する前に中身を見せて確かめる。
+    if (isEdit && history.length > 0) {
+      const { gaps } = rentChangeFor(history)
+      if (gaps.length > 0) {
+        const start = ymToDate(f.rent_apply_ym) ?? firstOfMonth(today())!
+        const lines = gaps.map(
+          (g) => `・${RENT_FIELD_LABEL[g.field]}：${rentFieldText(g.field, g.before)} → ${rentFieldText(g.field, g.after)}`,
+        )
+        const ok = window.confirm(
+          `${ymLabel(start)}分の請求に使う額（賃料履歴）が、入力欄の額と違います。\n\n${lines.join('\n')}\n\n` +
+            `${ymLabel(start)}分から入力欄の額で請求します（入金状況の請求額も作り直します）。よろしいですか？`,
+        )
+        if (!ok) return
+      }
+    }
+
     // 開始月より後ろにある履歴の行も、期間に入っていれば同じ項目が書き換わる。
     // 後から入れた改定を黙って上書きしないよう、保存する前に中身を見せて確かめる。
     if (isEdit && history.length > 0) {
@@ -758,11 +788,8 @@ function UnitModal({
       const newRent = numOrNull(f.rent) ?? 0
       const newKyoeki = numOrNull(f.kyoeki) ?? 0
       const newParking = f.parking || null
-      const rentChanged =
-        !isEdit ||
-        newRent !== (Number(value?.rent) || 0) ||
-        newKyoeki !== (Number(value?.kyoeki) || 0) ||
-        newParking !== (value?.parking ?? null)
+      // 部屋の額から変えた項目に加えて、開始月の賃料履歴の額と違う項目も「変更」に数える
+      const rentChanged = Object.keys(rentChangeFor(history).changed).length > 0
       // 履歴を1行書くかどうか。金額がどれも入っていない部屋（停止中など）は履歴を作らない
       const willWriteHistory = rentChanged && (newRent > 0 || newKyoeki > 0 || Boolean(newParking))
       // 適用期間は履歴を書くときの設定なので、金額を変えずに終了月だけ入れても効かない。
@@ -1026,7 +1053,7 @@ function UnitModal({
         <TextField label="変動値（家賃変動・自由入力）" value={f.variation ?? ''} onChange={set('variation')} />
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">
-            適用期間（この賃料・共益費・駐輪駐車がいつからいつまでか。金額を変えたときだけ使う）
+            適用期間（この賃料・共益費・駐輪駐車がいつからいつまでか）
           </label>
           <div className="grid grid-cols-2 gap-3">
             <TextField
@@ -1047,6 +1074,8 @@ function UnitModal({
             過去の月を選べば遡って直せます（入金状況・収支表の請求額も作り直します）。
             <br />
             変えた項目だけを期間の中の全部の月に当てます。期間の中に後ろの履歴があれば、その行の同じ項目も書き換えます。
+            <br />
+            金額を打ち直さなくても、開始月の請求額（下の履歴）と入力欄の額が違えば、開始月から入力欄の額に直します（保存の前に確認が出ます）。
             <br />
             終了月を入れると、その翌月分から改定前の額に自動で戻ります（一時的な減額・免除など）。
           </p>
