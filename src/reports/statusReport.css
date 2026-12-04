@@ -164,23 +164,31 @@
   color: #64748b;
   max-width: 16mm;
 }
-/* 変動値は備考欄と同じ字面（色・フォント）にする。列位置と右揃えは維持し、
-   数字専用の tabular-nums は使わない（備考と同じ通常フォント）。 */
+/* 変動値。家賃アップ（＋）の色は建物ごとに PrintCurrentStatus の variationColors が
+   インラインで上書きする（同じ金額が複数ある建物は金額ごとに色分け、全部ばらばらなら単色）。
+   桁位置は tabular-nums で縦にそろえる。マイナスは赤。0・文字だけは灰色。 */
 .sr-table td.vr {
   color: #64748b;
   text-align: right;
-  font-weight: 300;
+  font-variant-numeric: tabular-nums;
 }
-/* 入予・空室の賃料・共益費は「まだ確定収入ではない」ことが分かるようオレンジに */
-.sr-table td.is-pending {
-  color: #c2410c;
+.sr-table td.vr.is-up {
+  color: #4338ca;
   font-weight: 700;
+}
+.sr-table td.vr.is-down {
+  color: #b91c1c;
+  font-weight: 700;
+}
+/* 入予・空室（収入が入らない部屋）は、文字は通常の色のまま行の背景をグレーにする。
+   階ごとの薄い青より優先する（is-pending の行には is-band を付けない） */
+.sr-table tbody tr.is-pending td {
+  background: #e2e8f0;
 }
 .sr-table tbody td {
   /* 中央の段は富士マンションが一番下に来る。A3横の下端まで余白が空かないように
      行の上下を取ってある。触るときは1枚に収まるか必ず実測すること。 */
   padding: 0.24mm 0.8mm;
-  border-bottom: 1px solid #f1f5f9;
   color: #334155;
   white-space: nowrap;
   overflow: hidden;
@@ -205,23 +213,39 @@
   font-weight: 700;
   color: #0b1220;
 }
-.sr-table tbody tr:nth-child(even) td {
-  background: #fafbfc;
+/* 内訳の帯（フジヒサFJ）の内訳名。3欄ぶんの幅を使うので幅の上限を外す */
+.sr-table td.rm.wide {
+  max-width: none;
+}
+/* 背景は1行おきではなく階ごとに白⇔薄い青を交互にする（is-band は PrintCurrentStatus の floorBands。
+   戸建ては同じ分譲地ごと）。旧来の1行おきの色（#fafbfc）は紙では白と見分けにくかった */
+.sr-table tbody tr.is-band td {
+  background: #eef2ff;
 }
 .sr-table tr {
   break-inside: avoid;
 }
+/* 縦横の罫線（格子）。線の太さは 1px のまま増やさないので行の高さは変わらない
+   （border-collapse で隣どうしの線は1本に重なる）。 */
+.sr-table th,
+.sr-table td {
+  border: 1px solid #cbd5e1;
+}
+.sr-table thead th {
+  background: #f1f5f9;
+  color: #475569;
+  border-bottom-color: #94a3b8;
+}
 
 .sr-grand td {
-  border-bottom: none;
   font-weight: 700;
   color: #1e293b;
-  background: #eef2ff !important;
+  /* 階ごとの薄い青と見分けがつくよう、合計は薄い黄色にする */
+  background: #fef3c7 !important;
   padding: 0.35mm 0.8mm;
 }
 .sr-total td {
-  border-top: 1px solid #cbd5e1;
-  border-bottom: none;
+  border-top: 1px solid #64748b; /* 部屋の行と計の境目は濃い線で区切る */
   font-weight: 700;
   color: #0b1220;
   background: #fff !important;

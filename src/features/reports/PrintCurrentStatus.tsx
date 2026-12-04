@@ -6,10 +6,10 @@ import { unitsRepo } from '../../lib/repositories'
 import { useAppStore } from '../../state/useAppStore'
 import '../../reports/print.css'
 import '../../reports/statusReport.css'
-import { buildBlocks } from './buildBlocks'
+import { buildBlocks, FIXED_RENT_TOTAL } from './buildBlocks'
 import type { Block } from './buildBlocks'
 import { isDisposedForStatusReport } from '../../lib/calc'
-import { floorMark } from '../../lib/sortUnits'
+import { floorMark, unitKey } from '../../lib/sortUnits'
 import { maxRoomDigits, padRoom } from '../../lib/format'
 import type { Property, Unit } from '../../types'
 
@@ -61,6 +61,57 @@ function variationYen(s?: string | null): number {
   const v = parseInt(m[2].replace(/,/g, ''), 10)
   return /[\-−△▲]/.test(m[1]) ? -v : v
 }
+
+/** 行の背景を階ごとに白／薄い色で交互にするための「階のまとまり」。
+ *  数字で始まる号室（101・1203・７F・３F－C）は階数、駐車場はまとめて1つ、
+ *  屋上・地下室など階の無い区画は1室ずつ別扱い。
+ *  戸建てのように複数の現場を1ブロックにまとめた帯（grouped）は、
+ *  同じ分譲地（豊野町1・2・3 など＝同じ物件）を1つのまとまりにする。 */
+function floorGroup(u: Unit, grouped: boolean): string {
+  if (grouped) return `site:${u.property_id}`
+  const k = unitKey(u)
+  if (k.rank === 1) return 'parking'
+  const head = String(u.room ?? '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).trim()
+  if (k.rank === 0 && /^\d/.test(head)) return `f${k.floor}`
+  return `room:${u.id}`
+}
+/** 部屋の並び順のまま、階が変わるたびに白⇔薄い色を切り替える（true＝薄い色） */
+function floorBands(rooms: Unit[], grouped: boolean): boolean[] {
+  let band = false
+  let prev: string | null = null
+  return rooms.map((u) => {
+    const g = floorGroup(u, grouped)
+    if (prev !== null && g !== prev) band = !band
+    prev = g
+    return band
+  })
+}
+
+/** 変動値（＋）の色。金額の小さい順に 緑→青→紫→茶→ピンク。足りなければ繰り返す。
+ *  隣り合う色が似ないよう色相を離してある（青と青紫は紙で見分けにくかった） */
+const UP_PALETTE = ['#15803d', '#1d4ed8', '#7e22ce', '#92400e', '#be185d']
+/** 建物の中で同じ金額がくり返し出てくるときだけ使う単色 */
+const UP_UNIFORM = '#4338ca'
+/**
+ * 変動値の色を建物（帯）ごとに決める。
+ * - 同じ金額が2室以上ある建物（堂島・ルネス守口など）は、金額ごとに色を変える
+ *   （堂島なら +7,000 と +15,000 は別の色。同じ金額はどの階でも同じ色）
+ * - 金額が全部ばらばらの建物（道頓堀など）は、全部同じ色
+ * マイナスは赤（CSS の is-down）なのでここでは扱わない。
+ */
+function variationColors(rooms: Unit[]): Map<number, string> {
+  const counts = new Map<number, number>()
+  for (const u of rooms) {
+    const v = variationYen(u.variation)
+    if (v > 0) counts.set(v, (counts.get(v) ?? 0) + 1)
+  }
+  const values = [...counts.keys()].sort((a, b) => a - b)
+  const repeated = [...counts.values()].some((c) => c > 1)
+  return new Map(
+    values.map((v, i) => [v, repeated && values.length > 1 ? UP_PALETTE[i % UP_PALETTE.length] : UP_UNIFORM]),
+  )
+}
+const variationTone = (v: number) => (v > 0 ? ' is-up' : v < 0 ? ' is-down' : '')
 
 export function PrintCurrentStatus({ properties }: { properties: Property[] }) {
   const activeProperty = useAppStore((s) => s.activeProperty)
@@ -136,7 +187,14 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
   const all = blocks.flatMap((b) => b.rooms)
   const counted = all.filter((u) => u.status !== '停止')
   const occupied = all.filter(isChargeable)
-  const monthly = occupied.reduce((s, u) => s + n(u.rent) + n(u.kyoeki) + parkingYen(u.parking), 0)
+  // 内訳が空欄の物件（フジヒサFJ）は、行の賃料が0の間だけ固定の合計を足す
+  const fixedExtra = blocks.reduce((s, b) => {
+    const fixed = FIXED_RENT_TOTAL[b.property.name]
+    const rowRent = b.rooms.filter(isChargeable).reduce((a, u) => a + n(u.rent), 0)
+    return s + (fixed && !rowRent ? fixed : 0)
+  }, 0)
+  const monthly =
+    occupied.reduce((s, u) => s + n(u.rent) + n(u.kyoeki) + parkingYen(u.parking), 0) + fixedExtra
 
   return (
     <div className="sr-page">
@@ -174,9 +232,14 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
             }),
             { rent: 0, kyoeki: 0, parking: 0 },
           )
+          // 内訳が空欄で合計だけ決まっている物件（フジヒサFJ）は固定の合計を使う
+          if (!sum.rent && FIXED_RENT_TOTAL[property.name]) sum.rent = FIXED_RENT_TOTAL[property.name]
+          const breakdown = property.name in FIXED_RENT_TOTAL
           // 変動値だけは停止中・空室も含めて全部屋を足す（家賃の増減の総額を見るため）。
           // 「合計（賃料＋共益費）」には含めない。計の行に参考として出すだけ。
           const variationSum = rooms.reduce((a, u) => a + variationYen(u.variation), 0)
+          const bands = floorBands(rooms, !!property.group_name)
+          const upColors = variationColors(rooms)
           return (
             <section className="sr-block" key={property.id}>
               <div className="sr-block-head">
@@ -230,31 +293,46 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                 </thead>
                 <tbody>
                   {/* 号室の一の位を揃える桁数は物件（この帯）単位で決める */}
-                  {rooms.map((u, _i, all) => {
+                  {rooms.map((u, i, all) => {
                     const roomWidth = maxRoomDigits(all.map((x) => x.room))
-                    // 停止中の部屋は賃料・共益費を出さない（募集していないため）。
-                    // 入予・空室は「まだ確定収入ではない」ことが一目で分かるようオレンジ文字にする。
+                    // 停止中の部屋は賃料・共益費・駐輪駐車を出さない（募集していないため）。
+                    // 入予・空室は収入が入らないので、行の背景をグレーにする（文字は通常の色）。
                     const stopped = u.status === '停止'
                     const pending = u.status === '入予' || u.status === '空室'
+                    const rowClass = pending ? 'is-pending' : bands[i] ? 'is-band' : undefined
                     // 階数の偶奇記号（■/□）はプランドール堂島のみ付ける。101号室は特例で付けない
                     const mark =
                       property.name === 'プランドール堂島' && String(u.room ?? '').trim() !== '101'
                         ? floorMark(u)
                         : ''
                     return (
-                      <tr key={u.id}>
-                        <td className="rm">
-                          {(() => {
-                            const room = padRoom(text(u.room), roomWidth)
-                            return mark ? `${room}　${mark}` : room
-                          })()}
+                      <tr key={u.id} className={rowClass}>
+                        {breakdown ? (
+                          // 内訳の帯（フジヒサFJ）は内訳名が長いので、号室・用途・入居者を1つの欄にする
+                          <td className="rm wide" colSpan={3}>
+                            {text(u.room)}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="rm">
+                              {(() => {
+                                const room = padRoom(text(u.room), roomWidth)
+                                return mark ? `${room}　${mark}` : room
+                              })()}
+                            </td>
+                            <td>{text(u.use_type)}</td>
+                            <td>{text(u.tenant_type)}</td>
+                          </>
+                        )}
+                        <td className="r">{stopped ? '' : num(u.rent)}</td>
+                        <td className="r">{stopped ? '' : num(u.kyoeki)}</td>
+                        <td
+                          className={'vr' + variationTone(variationYen(u.variation))}
+                          style={{ color: upColors.get(variationYen(u.variation)) }}
+                        >
+                          {text(u.variation)}
                         </td>
-                        <td>{text(u.use_type)}</td>
-                        <td>{text(u.tenant_type)}</td>
-                        <td className={'r' + (pending ? ' is-pending' : '')}>{stopped ? '' : num(u.rent)}</td>
-                        <td className={'r' + (pending ? ' is-pending' : '')}>{stopped ? '' : num(u.kyoeki)}</td>
-                        <td className="vr">{text(u.variation)}</td>
-                        <td className="r">{parkingText(u.parking)}</td>
+                        <td className="r">{stopped ? '' : parkingText(u.parking)}</td>
                         <td className="c">
                           <span className={'sr-pill ' + (STATUS_TONE[u.status ?? ''] ?? '')}>
                             {text(u.status)}
@@ -270,7 +348,8 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                     <td className="r">{num(sum.kyoeki)}</td>
                     {/* 変動値の計。各室は「+5,000」のように＋付きで入力されるが、
                         計では＋を付けない（0 のときは空欄のまま） */}
-                    <td className="r">{variationSum ? num(variationSum) : ''}</td>
+                    {/* 計は他の計（賃料・共益費）と同じ黒の太字。部屋ごとの色分けとは別 */}
+                    <td className={'r' + (variationSum < 0 ? ' vr is-down' : '')}>{variationSum ? num(variationSum) : ''}</td>
                     <td className="r">{num(sum.parking)}</td>
                     <td colSpan={2} />
                   </tr>
