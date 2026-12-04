@@ -6,7 +6,7 @@ import { unitsRepo } from '../../lib/repositories'
 import { useAppStore } from '../../state/useAppStore'
 import '../../reports/print.css'
 import '../../reports/statusReport.css'
-import { buildBlocks, FIXED_RENT_TOTAL } from './buildBlocks'
+import { buildBlocks, FIXED_RENT_TOTAL, NO_GRAY_ROOMS } from './buildBlocks'
 import type { Block } from './buildBlocks'
 import { isDisposedForStatusReport } from '../../lib/calc'
 import { floorMark, unitKey } from '../../lib/sortUnits'
@@ -300,10 +300,14 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                   {rooms.map((u, i, all) => {
                     const roomWidth = maxRoomDigits(all.map((x) => x.room))
                     // 停止中の部屋は賃料・共益費・駐輪駐車を出さない（募集していないため）。
-                    // 入予・空室は収入が入らないので、行の背景をグレーにする（文字は通常の色）。
+                    // 入予・空室・停止は収入が入らないので、行を濃いグレーに白文字にする（is-pending）。
                     const stopped = u.status === '停止'
-                    const pending = u.status === '入予' || u.status === '空室'
-                    const rowClass = pending ? 'is-pending' : bands[i] ? 'is-band' : undefined
+                    // ただし NO_GRAY_ROOMS（守口802）は停止でも通常の行の見た目にする
+                    const noIncome =
+                      (stopped && !NO_GRAY_ROOMS[property.name]?.includes(String(u.room ?? '').trim())) ||
+                      u.status === '入予' ||
+                      u.status === '空室'
+                    const rowClass = noIncome ? 'is-pending' : bands[i] ? 'is-band' : undefined
                     // 階数の偶奇記号（■/□）はプランドール堂島のみ付ける。101号室は特例で付けない
                     const mark =
                       property.name === 'プランドール堂島' && String(u.room ?? '').trim() !== '101'
