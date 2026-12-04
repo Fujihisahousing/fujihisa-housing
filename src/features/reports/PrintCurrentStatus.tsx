@@ -278,19 +278,23 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                   {/* 備考 */}
                   <col style={{ width: '13%' }} />
                 </colgroup>
-                <thead>
-                  <tr>
-                    <th>号室</th>
-                    <th>用途</th>
-                    <th>入居者</th>
-                    <th className="r">賃料</th>
-                    <th className="r">共益費</th>
-                    <th className="r">変動値</th>
-                    <th className="r">駐輪駐車</th>
-                    <th className="c">状況</th>
-                    <th>備考</th>
-                  </tr>
-                </thead>
+                {/* 内訳の帯（フジヒサFJ）は見出し行を省く。戸建ての真下に同じ段で収めるため
+                    （列幅は全帯共通なので、上の帯の見出しがそのまま効く） */}
+                {!breakdown && (
+                  <thead>
+                    <tr>
+                      <th>号室</th>
+                      <th>用途</th>
+                      <th>入居者</th>
+                      <th className="r">賃料</th>
+                      <th className="r">共益費</th>
+                      <th className="r">変動値</th>
+                      <th className="r">駐輪駐車</th>
+                      <th className="c">状況</th>
+                      <th>備考</th>
+                    </tr>
+                  </thead>
+                )}
                 <tbody>
                   {/* 号室の一の位を揃える桁数は物件（この帯）単位で決める */}
                   {rooms.map((u, i, all) => {
@@ -342,6 +346,8 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                       </tr>
                     )
                   })}
+                  {/* 内訳の帯は共益費・駐輪駐車が無く「計」と「合計」が同じ額になるので、計の行を省く */}
+                  {!breakdown && (
                   <tr className="sr-total">
                     <td colSpan={3}>計</td>
                     <td className="r">{num(sum.rent)}</td>
@@ -353,6 +359,7 @@ export function CurrentStatusSheet({ blocks, today }: { blocks: Block[]; today: 
                     <td className="r">{num(sum.parking)}</td>
                     <td colSpan={2} />
                   </tr>
+                  )}
                   <tr className="sr-grand">
                     <td colSpan={3}>合計（賃料＋共益費）</td>
                     <td className="r" colSpan={2}>{num(sum.rent + sum.kyoeki)}</td>
