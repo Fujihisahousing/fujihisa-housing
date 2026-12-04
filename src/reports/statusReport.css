@@ -180,10 +180,12 @@
   color: #b91c1c;
   font-weight: 700;
 }
-/* 入予・空室（収入が入らない部屋）は、文字は通常の色のまま行の背景をグレーにする。
+/* 入予・空室（収入が入らない部屋）は、ひと目で分かるよう濃いグレーの背景に白文字。
+   変動値の色（インライン指定）も白で上書きする。状況のピルは自分の色のまま。
    階ごとの薄い青より優先する（is-pending の行には is-band を付けない） */
 .sr-table tbody tr.is-pending td {
-  background: #e2e8f0;
+  background: #64748b;
+  color: #fff !important;
 }
 .sr-table tbody td {
   /* 中央の段は富士マンションが一番下に来る。A3横の下端まで余白が空かないように
