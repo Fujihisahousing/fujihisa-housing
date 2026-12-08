@@ -101,6 +101,22 @@
   line-height: 1.02;
   /* .mt-page の flex 子として、余った高さを吸収して下端まで伸びる */
   flex: 1 0 auto;
+  /* 列幅は固定にする。自動レイアウトのままだと、年度の途中（9〜11月だけ入力）では
+     入力済みの月が 47.8mm、未入力の月が 15.6mm と伸び縮みして、年間入力した
+     去年度と別の表に見えていた。去年度（12か月入力）の実測に合わせて固定する：
+     物件44mm＋項目24mm＋年間合計28mm、残りを12か月で等分（1列約25.7mm）。 */
+  table-layout: fixed;
+}
+/* 固定レイアウトの列幅は先頭行のセルで決まる（2段目の月セルは触らなくてよい）。
+   width は中身の幅なので、左右の padding（0.8mm×2）を引いた値を書く。 */
+.mt-table thead tr:first-child th:nth-child(1) {
+  width: 42.4mm;
+}
+.mt-table thead tr:first-child th:nth-child(2) {
+  width: 22.4mm;
+}
+.mt-table thead tr:first-child th:last-child {
+  width: 26.4mm;
 }
 .mt-table th,
 .mt-table td {
