@@ -10,7 +10,8 @@ import { Pencil, Plus, Trash2, X, Loader2 } from 'lucide-react'
 export interface FieldDef<T> {
   key: Extract<keyof T, string>
   label: string
-  type?: 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'textarea'
+  /** combo＝options から選ぶか、新しい値を手で入れる（カテゴリのように後から増えるもの） */
+  type?: 'text' | 'number' | 'date' | 'select' | 'combo' | 'checkbox' | 'textarea'
   options?: readonly string[]
   /** 表示時のカスタム描画。省略時は値をそのまま出す */
   render?: (row: T) => ReactNode
@@ -183,6 +184,53 @@ function defaultCell(v: unknown, f: FieldDef<never>): ReactNode {
   return <span className="whitespace-pre-wrap">{String(v)}</span>
 }
 
+const NEW_OPTION = '__new__'
+
+/** 既存の値から選ぶプルダウン。末尾の「新しく入力…」を選ぶと手入力欄が出る。
+ *  今の値が候補に無いとき（手入力した新しい値）は、最初から手入力欄を出しておく。 */
+function ComboField({
+  value, options, onChange,
+}: {
+  value: string
+  options: readonly string[]
+  onChange: (v: string) => void
+}) {
+  const [typing, setTyping] = useState(value !== '' && !options.includes(value))
+  return (
+    <div className="space-y-1.5">
+      <select
+        value={typing ? NEW_OPTION : value}
+        onChange={(e) => {
+          if (e.target.value === NEW_OPTION) {
+            setTyping(true)
+            onChange('')
+          } else {
+            setTyping(false)
+            onChange(e.target.value)
+          }
+        }}
+        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm bg-white"
+      >
+        <option value="">—</option>
+        {options.map((o) => (
+          <option key={o} value={o}>{o}</option>
+        ))}
+        <option value={NEW_OPTION}>＋ 新しく入力…</option>
+      </select>
+      {typing && (
+        <input
+          type="text"
+          autoFocus
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="新しいカテゴリ名"
+          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+        />
+      )}
+    </div>
+  )
+}
+
 function RowModal<T extends { id: string }>({
   fields, row, onClose, onSave,
 }: {
@@ -232,6 +280,12 @@ function RowModal<T extends { id: string }>({
                     <option key={o} value={o}>{o}</option>
                   ))}
                 </select>
+              ) : f.type === 'combo' ? (
+                <ComboField
+                  value={(draft[f.key] as string) ?? ''}
+                  options={f.options ?? []}
+                  onChange={(v) => set(f.key, v || null)}
+                />
               ) : f.type === 'checkbox' ? (
                 <input
                   type="checkbox"

@@ -121,8 +121,35 @@ function RepairScope({
 // =====================================================================
 // 法定点検・維持管理
 // =====================================================================
-export function InspectionsTab({ rows, onSave, onRemove, propertyId }: TabProps<PropertyInspection>) {
+export function InspectionsTab({ rows: rawRows, onSave, onRemove, propertyId }: TabProps<PropertyInspection>) {
+  // カテゴリの並びは、今の並び順で最初に出てくる順（建築基準法→消防法→… の原本どおり）。
+  // DataTable は「同じカテゴリが続くあいだ」を1つの帯にするので、行をカテゴリごとに
+  // 寄せてから渡す。寄せないと、後から足した項目やカテゴリを変えた項目が
+  // 表の最後に別の帯として出てしまう。
+  const categories = uniqueInOrder(rawRows.map((r) => r.category ?? 'その他'))
+  const rows = sortByCategory(rawRows, categories)
+
+  // カテゴリを選び直した行（と新しく足した行）は、そのカテゴリの帯の最後に入れる。
+  // 並び順を手で変えたときは、その値を優先する。
+  const save = async (draft: Partial<PropertyInspection>) => {
+    const before = draft.id ? rawRows.find((r) => r.id === draft.id) : undefined
+    const moved = !before || (before.category ?? null) !== (draft.category ?? null)
+    const orderTouched = before
+      ? (before.sort_order ?? null) !== (draft.sort_order ?? null)
+      : draft.sort_order != null // 新規で並び順を手入力したとき
+    if (moved && !orderTouched) {
+      const cat = draft.category ?? 'その他'
+      const inCat = rawRows.filter((r) => r.id !== draft.id && (r.category ?? 'その他') === cat)
+      const pool = inCat.length ? inCat : rawRows
+      const max = Math.max(0, ...pool.map((r) => r.sort_order ?? 0))
+      draft = { ...draft, sort_order: max + 1 }
+    }
+    await onSave(draft)
+  }
+
   const fields: FieldDef<PropertyInspection>[] = [
+    // 編集画面の先頭に置き、まずどの帯に入れるかを選ばせる。選び直すとその帯へ移る
+    { key: 'category', label: 'カテゴリ（選び直すとその帯の最後へ移る）', type: 'combo', options: categories, formOnly: true },
     { key: 'item', label: '点検項目名' },
     { key: 'law', label: '根拠法令・条文' },
     { key: 'frequency', label: '頻度', align: 'center' },
@@ -138,8 +165,7 @@ export function InspectionsTab({ rows, onSave, onRemove, propertyId }: TabProps<
     },
     { key: 'vendor', label: '実施業者' },
     { key: 'note', label: '備考・指摘事項', type: 'textarea' },
-    { key: 'category', label: 'カテゴリ', formOnly: true },
-    { key: 'sort_order', label: '並び順', type: 'number', formOnly: true },
+    { key: 'sort_order', label: '並び順（カテゴリの中での順番。小さいほど上）', type: 'number', formOnly: true },
   ]
   const target = rows.filter((r) => r.target === '対象')
   const flagged = rows.filter((r) => r.judgement?.startsWith('△'))
@@ -155,7 +181,7 @@ export function InspectionsTab({ rows, onSave, onRemove, propertyId }: TabProps<
       <DataTable
         fields={fields}
         rows={rows}
-        onSave={onSave}
+        onSave={save}
         onRemove={onRemove}
         groupBy={(r) => r.category ?? 'その他'}
         defaults={{ property_id: propertyId, target: '対象' }}
@@ -169,6 +195,27 @@ export function InspectionsTab({ rows, onSave, onRemove, propertyId }: TabProps<
       )}
     </>
   )
+}
+
+const uniqueInOrder = (xs: string[]) => Array.from(new Set(xs))
+
+/** カテゴリの順（categories の並び）→ 並び順 → 元の順 で並べ直す */
+function sortByCategory<T extends { category?: string | null; sort_order?: number | null }>(
+  rows: T[],
+  categories: string[],
+): T[] {
+  const rank = new Map(categories.map((c, i) => [c, i]))
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const ca = rank.get(a.r.category ?? 'その他') ?? 0
+      const cb = rank.get(b.r.category ?? 'その他') ?? 0
+      if (ca !== cb) return ca - cb
+      const sa = a.r.sort_order ?? Number.MAX_SAFE_INTEGER
+      const sb = b.r.sort_order ?? Number.MAX_SAFE_INTEGER
+      return sa !== sb ? sa - sb : a.i - b.i
+    })
+    .map((x) => x.r)
 }
 
 // =====================================================================
